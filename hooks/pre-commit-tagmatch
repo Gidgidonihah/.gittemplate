@@ -1,92 +1,18 @@
-#!/usr/bin/env python
-# pylint: disable=invalid-name
-""" Find and burn code mentions. """
+#!/bin/bash
+# Asks before committing added lines that match hooks.tagmatchpattern, e.g. "jweir|todo".
 
-import sys
-from subprocess import Popen, PIPE
+pattern=$(git config --get hooks.tagmatchpattern) || exit 0
+matches=$(git diff --staged -U0 --no-color | grep '^+' | grep -v '^+++ ' | grep -E "$pattern") || exit 0
 
-try:
-    from termcolor import colored
-except ImportError:
-    # pylint: disable=unused-argument
-    def colored(text, color=None, on_color=None, attrs=None):
-        """ Shim to output text when colored is not available. """
-        return text
+# Prompting needs the keyboard, not the hook's piped stdin.
+if ! ( : < /dev/tty ) 2>/dev/null; then
+    echo -e "\033[31mThe commit adds lines matching $pattern, and there's no terminal to ask about them."\
+        "Commit aborted. Re-run it interactively or set GIT_NO_VERIFY=1.\033[39m"
+    exit 1
+fi
 
-
-def main():
-    """ Execute the git hook. """
-    sys.stdin = open('/dev/tty')  # we would like to offer input, please.
-
-    pattern = None
-    patterncmd = "git config --global --get hooks.tagmatchpattern"
-    _, config_list, _ = run(patterncmd)
-    if config_list:
-        pattern = config_list.pop()  # pylint: disable=no-member
-
-    gitcmd = "git diff --staged --color -G {} --exit-code".format(pattern)
-    code, _, _ = run(gitcmd)
-
-    if code:
-        get_response(pattern)
-    else:
-        sys.exit(0)
-
-
-def get_response(pattern):
-    """ Get a action response from the user """
-    response = None
-    while response is None or response == '' or response not in 'YyNnQqRrh?':
-
-        string = 'The current commit contains code matching the alert pattern ({}).' \
-            ' Continue? [y,n,r,?]'.format(pattern.replace(r'\\', ''))
-        response = input(colored(string, 'magenta'))
-
-        if response != '':
-            if response in 'Yy':
-                sys.exit(0)
-            elif response in 'NnQq':
-                print(colored('Commit aborted.', 'red'))
-                sys.exit(1)
-            elif response in 'Rr':
-                print(colored('showing', 'yellow'))
-                response = None
-                gitcmd = "git diff --staged --color -G {} --exit-code".format(
-                    pattern
-                )
-                _, res, _ = run(gitcmd)
-                for line in res:
-                    print(line)
-            elif response in 'h?':
-                print(colored(
-                    "y - Continue with the commit.\n"
-                    "n - Stop the commit.\n"
-                    "r - Review the matching diff.\n"
-                    "? - Show this help.\n", 'yellow'
-                ))
-                response = None
-
-
-# borrowed from https://bitbucket.org/tarek/flake8
-def run(command, raw_output=False, decode=True):
-    """ Run a command. """
-    pipe = Popen(command.split(), stdout=PIPE, stderr=PIPE)
-    (stdout, stderr) = pipe.communicate()
-    # On python 3, subprocess.Popen returns bytes objects which expect
-    # endswith to be given a bytes object or a tuple of bytes but not native
-    # string objects. This is simply less mysterious than using b'.py' in the
-    # endswith method. That should work but might still fail horribly.
-    if hasattr(stdout, 'decode'):
-        if decode:
-            stdout = stdout.decode()
-    if hasattr(stderr, 'decode'):
-        if decode:
-            stderr = stderr.decode()
-    if not raw_output:
-        stdout = [line.strip() for line in stdout.splitlines()]
-        stderr = [line.strip() for line in stderr.splitlines()]
-    return (pipe.returncode, stdout, stderr)
-
-
-if __name__ == "__main__":
-    main()
+echo "$matches"
+read -r -p $'\033[38;5;57mThe commit adds lines matching '"$pattern"$'. Commit anyway? [y,n]\033[39m ' reply < /dev/tty
+[[ $reply == [Yy]* ]] && exit 0
+echo -e '\033[31mCommit aborted.\033[39m'
+exit 1

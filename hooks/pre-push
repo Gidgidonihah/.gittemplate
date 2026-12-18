@@ -1,53 +1,40 @@
+#!/bin/bash
+# Lints Python repos before a push, with the tools I've configured.
+# Repos without Python, and tools that aren't installed, are skipped.
+
+[[ $(git ls-files '*.py' | head -1) ]] || exit 0
+
+lintconfig=${LINTCONFIG:-~/pyproject.toml}
 result=0
-lintconfig=${LINTCONFIG:=~/pyproject.toml}
+
+lint() {
+    local emoji=$1 tool=$2
+    shift 2
+    echo "$emoji $tool"
+    if ! command -v "$tool" > /dev/null; then
+        echo "⚠️   $tool isn't installed. Skipping it."
+        return
+    fi
+    "$tool" "$@" || result=1
+}
 
 echo "Running pre-push linting"
 
-echo 🤱
-check_outdated_tools() {
-    # Run poetry show -o and check for failure
-    if ! output=$(poetry show -o 2>/dev/null); then
-        echo "⚠️   Unable to check poetry dependencies. Your dependencies may be out of date."
-        return
+if [[ -f poetry.lock ]] && command -v poetry > /dev/null; then
+    outdated=$(poetry show -o 2> /dev/null | grep -E '^(bandit|black|isort|mypy|pylint|ruff) ')
+    if [[ $outdated ]]; then
+        echo "⚠️   CI results may differ. These tools are out of date:"
+        echo "$outdated"
     fi
+fi
 
-    # Define the tools to check
-    tools=("bandit" "black" "isort" "mypy" "pylint" "ruff")
+lint 🦮 ruff check --config "$lintconfig" .
+lint 🕵️ mypy --config-file "$lintconfig" .
+lint 👓 isort --check --sp "$lintconfig" --src "$PWD" .
+lint 🖤 black --check --config "$lintconfig" .
+lint ☁️ pylint --rcfile="$lintconfig" .
 
-    # Check for outdated tools directly using grep
-    outdated_tools=$(echo "$output" | grep -E "^($(IFS=\|; echo "${tools[*]}")) ")
-
-    # Report results
-    if [[ -n $outdated_tools ]]; then
-        echo "⚠️   CI results may differ. The following tools are out of date:"
-        echo "$outdated_tools"
-    else
-        echo "All specified tools are up-to-date."
-    fi
-}
-check_outdated_tools
-
-echo 🦮
-ruff check --config $lintconfig .
-if [ $? -gt 0 ]; then result=1; fi
-
-echo 🕵️
-mypy --config-file $lintconfig .
-if [ $? -gt 0 ]; then result=1; fi
-
-echo 👓
-isort --check --sp $lintconfig --src . .
-if [ $? -gt 0 ]; then result=1; fi
-
-echo 🖤
-black --check --config $lintconfig .
-if [ $? -gt 0 ]; then result=1; fi
-
-echo ☁️
-pylint --rcfile=$lintconfig .
-if [ $? -gt 0 ]; then result=1; fi
-
-if [ $? -gt 0 ]; then
+if [[ $result -gt 0 ]]; then
     echo "🐳 Your linting has failed. Aborting push. 🐳"
 fi
 exit $result
